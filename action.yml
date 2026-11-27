@@ -1,5 +1,5 @@
 name: "Mainfast Rollcall"
-description: "Finds required status checks that do not protect anything (never ran, skipped but counted as passing, renamed, path-filtered, merged while pending, drift) by comparing branch protection and rulesets with what recent PRs reported. Keeps one tracking issue open while something is wrong."
+description: "Finds required status checks that protect nothing: never ran, skipped but counted as passing, renamed or path-filtered."
 author: "Mainfast authors"
 branding:
   icon: "check-square"

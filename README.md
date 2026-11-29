@@ -88,8 +88,8 @@ jobs:
   rollcall:
     runs-on: ubuntu-latest
     steps:
-      # Pinned to the v0.4.1 release commit. To follow every v0 release instead, use mainfast/rollcall@v0.
-      - uses: mainfast/rollcall@e2fc735bb4319a09a9e1ab1b626aba887e9a773e # v0.4.1
+      # Pinned to the v0.5.0 release commit. To follow every v0 release instead, use mainfast/rollcall@v0.
+      - uses: mainfast/rollcall@3daba6ebe54bc414a2e8661181f55a6d96c92f81 # v0.5.0
 ```
 
 `mainfast/rollcall@v0` follows every v0 release without a change in your

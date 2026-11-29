@@ -1,7 +1,7 @@
 # Copy to .github/workflows/mainfast-rollcall.yml.
 # No checkout step: Rollcall reads .mainfast.yml (default branch) and .github/workflows (audited
 # branch) through the API, so a manual run from any branch audits exactly what the schedule does.
-name: Required-check audit
+name: Mainfast Rollcall
 on:
   schedule:
     - cron: "17 6 * * 1" # Mondays: also catches ruleset changes, which trigger no workflow event

@@ -63,7 +63,7 @@ left out and mentioned in the notes.
 Add this as `.github/workflows/mainfast-rollcall.yml`:
 
 ```yaml
-name: Required-check audit
+name: Mainfast Rollcall
 on:
   schedule: [{ cron: "17 6 * * 1" }]   # weekly; also catches ruleset edits (see below)
   workflow_dispatch:

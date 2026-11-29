@@ -22,7 +22,10 @@ A required check protects nothing when:
 - its workflow is **path- or branch-filtered**: PRs outside the filter wait on
   "Expected — Waiting for status to be reported" until someone bypasses;
 - the ruleset and classic protection **drift** apart, or the ruleset is still in
-  `evaluate` mode.
+  `evaluate` mode;
+- it is required **from any source**: a pull request can add a job of the same
+  name to its own workflow file (which runs on `pull_request`), or anyone with
+  write access can post a commit status of that name, and the requirement is met.
 
 ## Findings
 
@@ -48,6 +51,7 @@ and carries its fix.
 | `merged-with-failure` | warning | Merged while the check had failed. | Review the bypass; fix a flaky check instead of merging over it. |
 | `merged-while-pending` | warning | Merged while the check was still running, even if it finished later, or it never finished (`stale`). A check still queued at merge time is only caught if it hasn't finished by the audit. | Wait for required checks; limit bypass, or use the merge queue. |
 | `protection-drift` | warning | Context, explicit app pins that disagree, or "up to date" policy differs between classic protection and rulesets. | Keep one source of truth (move everything into the ruleset). |
+| `unpinned-source` | warning | A Mainfast check (`Mainfast Intact`, `mainfast/migrations`, …) is required with no expected source, so a same-named job or status from anyone satisfies it. | Set the source in the ruleset's required status checks: GitHub Actions (app id 15368) for the Actions, the Mainfast App (app id 5655650) for the hosted App. |
 | `ruleset-not-enforced` | warning | A ruleset with required checks that targets the audited branch is in `evaluate` or `disabled`. | Switch it to Active once its checks report reliably, or delete it. |
 | `ambiguous-name` | warning | Two workflows produce the same check name. | Give each job a unique name. |
 | `workflow-unparsable` | warning | A workflow file is not valid YAML. | Fix the YAML; GitHub does not run it either. |
@@ -60,7 +64,9 @@ left out and mentioned in the notes.
 
 ## GitHub Action
 
-Add this as `.github/workflows/mainfast-rollcall.yml`:
+Add this as `.github/workflows/mainfast-rollcall.yml` (or let `npx mainfast init` write it). The
+action is pinned to the commit of a release, as `init` writes it; the commits are in the
+[pinned releases](https://github.com/mainfast/mainfast/blob/main/README.md#pinned-releases) table:
 
 ```yaml
 name: Mainfast Rollcall
@@ -82,8 +88,14 @@ jobs:
   rollcall:
     runs-on: ubuntu-latest
     steps:
-      - uses: mainfast/rollcall@v0
+      # Pinned to the v0.4.1 release commit. To follow every v0 release instead, use mainfast/rollcall@v0.
+      - uses: mainfast/rollcall@e2fc735bb4319a09a9e1ab1b626aba887e9a773e # v0.4.1
 ```
+
+`mainfast/rollcall@v0` follows every v0 release without a change in your
+repository. That is convenient, but the tag can be moved: whoever can push to it
+changes the code that runs in your workflow with its token. Use it only if you
+accept that; a pinned commit cannot move.
 
 No `actions/checkout` step is needed: `.mainfast.yml` is read through the API
 from the **default branch** (with `extends:` applied) and `.github/workflows/*`
@@ -91,7 +103,9 @@ from the **audited branch**, never from a checkout, so a `workflow_dispatch` run
 on a feature branch audits the same thing as the scheduled one. A push to any
 branch other than the audited one does nothing. Full example:
 [`examples/rollcall.yml`](examples/rollcall.yml) (if you add a checkout step
-elsewhere, pin it: `actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0`).
+elsewhere, pin it and keep the token out of the workspace:
+`actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0` with
+`persist-credentials: false`).
 
 **When it runs.** Weekly, by hand, on a push to main that touches workflows or
 `.mainfast.yml`, and on `branch_protection_rule` (classic protection created,
@@ -185,6 +199,18 @@ npx mainfast audit rollcall
 
 Needs a GitHub origin remote, and `GITHUB_TOKEN` or `GH_TOKEN` for a private repository. Exit 1
 on an error-level finding. It only reads; it posts no check run and no issue.
+
+## GitLab and Bitbucket
+
+`npx mainfast audit rollcall --platform gitlab` (or `bitbucket`), or the scheduled pipeline job
+([GitLab](https://github.com/mainfast/mainfast/blob/main/docs/gitlab.md), [Bitbucket](https://github.com/mainfast/mainfast/blob/main/docs/bitbucket.md)), audits the merge settings and
+the last merged changes instead of required checks ([what maps to what](https://github.com/mainfast/mainfast/blob/main/docs/platforms.md#rollcall)).
+One finding has no GitHub counterpart: `merged-without-mainfast` (error), a merged change whose
+head commit has no Mainfast result at all (no `mainfast/*` status or `mainfast-*` job on GitLab;
+no `mainfast-*` build status or Code Insights report on Bitbucket) while older and newer merges
+have one. "Pipelines must succeed" and a minimum number of successful builds pass a pipeline
+whose own file dropped the Mainfast include or steps; this is how such a merge shows up.
+Changes merged before the oldest one with a Mainfast result are left out (a note counts them).
 
 ## Development
 

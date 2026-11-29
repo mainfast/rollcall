@@ -7537,6 +7537,8 @@ var CONFIG_FILE = SUITE.configFile;
 var CONFIG_FILE_ALT = SUITE.configFileAlt;
 var CONFIG_SECTION = P.configSection;
 var CHECK_NAME = P.checkName;
+var GITHUB_ACTIONS_APP_ID = 15368;
+var MAINFAST_APP_ID = 5655650;
 var USER_AGENT = `${P.cliName}/${VERSION}`;
 var ISSUE_MARKER = P.commentMarker;
 
@@ -7629,15 +7631,23 @@ var GitHub = class {
    * responses such as `{ total_count, check_runs: [...] }`.
    */
   async paginate(path, key) {
+    return (await this.paginatePages(path, { key })).items;
+  }
+  /**
+   * `paginate` with its own page cap, saying whether the list went on past it (`more`: GitHub
+   * still offered a next page). For lists that must not be judged on a silent prefix.
+   */
+  async paginatePages(path, opts = {}) {
     const out = [];
+    const max = opts.maxPages ?? this.maxPages;
     let next = path;
-    for (let page = 0; next && page < this.maxPages; page++) {
+    for (let page = 0; next && page < max; page++) {
       const res = await this.request("GET", next);
-      const items = key ? res.data[key] : res.data;
+      const items = opts.key ? res.data[opts.key] : res.data;
       if (Array.isArray(items)) out.push(...items);
       next = parseNextLink(res.headers.get("link"));
     }
-    return out;
+    return { items: out, more: next !== void 0 };
   }
   /**
    * A text file from the contents API at `ref` (default branch when omitted), or undefined
@@ -7844,13 +7854,23 @@ function latestRuns(c) {
 }
 var latestStatuses = (c) => latestBy(c.statuses, (s) => s.context, (s) => s.updatedAt ?? "");
 function classifyRequired(context, c, sources = []) {
-  const run2 = latestRuns(c).find((r) => r.name === context);
+  const named = c.runs.filter((r) => r.name === context && (r.headSha === void 0 || r.headSha === c.sha));
+  const latest = (rs) => latestBy(rs, (r) => r.name, runOrder)[0];
   const status = latestStatuses(c).find((s) => s.context === context);
-  const states = [];
-  if (run2) states.push(checkRunState(run2.status, run2.conclusion));
-  if (status) states.push(commitStatusState(status.state));
-  const state = worstState(states);
-  return { context, state, outcome: outcomeOf(state), run: run2, appSatisfied: !run2 || appSatisfies(sources, run2.appId) };
+  const decide = (run3, withStatus) => worstState([...run3 ? [checkRunState(run3.status, run3.conclusion)] : [], ...withStatus && status ? [commitStatusState(status.state)] : []]);
+  if (!pinnedApps(sources).length) {
+    const run3 = latest(named);
+    const state2 = decide(run3, true);
+    return { context, state: state2, outcome: outcomeOf(state2), run: run3, appSatisfied: true };
+  }
+  const own = latest(named.filter((r) => appSatisfies(sources, r.appId)));
+  if (own || !named.length && !status) {
+    const state2 = decide(own, false);
+    return { context, state: state2, outcome: outcomeOf(state2), run: own, appSatisfied: true };
+  }
+  const run2 = latest(named);
+  const state = decide(run2, true);
+  return { context, state, outcome: outcomeOf(state), run: run2, appSatisfied: false };
 }
 
 // src/workflows.ts
@@ -8083,6 +8103,7 @@ var FIXES = {
   "merged-with-failure": "Review the bypass; if the check is flaky, fix it rather than merging over it.",
   "merged-while-pending": "Do not merge until required checks finish; limit who can bypass, or turn on the merge queue.",
   "protection-drift": "Keep one source of truth: move every required check into the ruleset and empty the classic list (or the reverse).",
+  "unpinned-source": `Set the expected source of the requirement: GitHub Actions (app id ${GITHUB_ACTIONS_APP_ID}) for the Mainfast Actions, the Mainfast App (app id ${MAINFAST_APP_ID}) for the hosted App. In a ruleset that is the source next to the check (\`integration_id\`).`,
   "ruleset-not-enforced": "Switch the ruleset to Active once its checks report reliably, or delete it.",
   "ambiguous-name": "Give each job a unique name.",
   "workflow-unparsable": "Fix the YAML; GitHub will not run this workflow either."
@@ -8206,6 +8227,16 @@ function audit(s, opts = {}) {
         message: `"require branches to be up to date" is ${classicStrict ? "on" : "off"} in branch protection but ${rulesetStrict ? "on" : "off"} in the ruleset`,
         hint: 'Set "require branches to be up to date" the same way in both layers; the stricter one wins anyway.'
       });
+  }
+  const mainfastNames = new Set(PRODUCTS.flatMap((p) => [p.checkName, ...p.statusContext ? [p.statusContext] : []]));
+  for (const r of required) {
+    if (!mainfastNames.has(r.context) || pinnedApps(r.sources).length) continue;
+    findings.push({
+      code: "unpinned-source",
+      severity: "warning",
+      context: r.context,
+      message: `\`${r.context}\` is required from any source (${r.sources.map(sourceLabel).join(", ")}): a job, check run or commit status of the same name from any workflow, app or token with write access satisfies it, including one a pull request adds to its own workflow`
+    });
   }
   const tallies = [];
   const lateFailures = [];
@@ -8703,10 +8734,13 @@ function oneLine(s) {
 var MD_SPECIAL = /[&<>\\`*_[\]()!#|~]/g;
 var HTML = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 function noMentions(s) {
-  return s.replace(/@(?=[A-Za-z0-9])/g, "@\u200B");
+  return s.replace(/@(?=\S)/g, "@\u200B");
+}
+function noAutolinks(s) {
+  return s.replace(/\b(https?|ftp)(?=:\/\/)/gi, "$1\u200B").replace(/\b(www)(?=\.)/gi, "$1\u200B");
 }
 function mdText(s, max = MAX_INLINE) {
-  return noMentions(cap(oneLine(s), max).replace(MD_SPECIAL, (ch) => HTML[ch] ?? `\\${ch}`));
+  return noMentions(noAutolinks(cap(oneLine(s), max).replace(MD_SPECIAL, (ch) => HTML[ch] ?? `\\${ch}`)));
 }
 function mdCode(s, max = MAX_INLINE) {
   const body = cap(oneLine(s), max);
